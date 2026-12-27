@@ -1,6 +1,6 @@
 {
   "name": "pi-niu-shell",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A niu tool for Pi on Windows: runs bash commands through a Niubash runtime managed by the extension.",
   "keywords": [
     "pi-package",
