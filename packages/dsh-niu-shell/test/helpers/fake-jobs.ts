@@ -33,8 +33,10 @@ export class FakeJobs {
         id,
         kind: spec.kind,
         label: spec.label,
+        ...(spec.description === undefined ? {} : { description: spec.description }),
         ...(spec.owner === undefined ? {} : { owner: spec.owner }),
         status: 'running',
+        ...(spec.attached === true ? { attached: true as const } : {}),
         startedAt: Date.now(),
         output: { total: 0, earliest: 0 },
       },
@@ -105,6 +107,14 @@ export class FakeJobs {
     job.view = { ...job.view, status: 'stopping' }
     job.hooks?.cancel(reason)
     return 'requested'
+  }
+
+  detach(id: JobId): void {
+    const job = this.job(id)
+    if (job.view.attached !== true) return
+    const view = { ...job.view }
+    delete view.attached
+    job.view = view
   }
 
   remove(id: JobId): void {

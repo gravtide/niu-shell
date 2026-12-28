@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { test, vi } from 'vitest'
-import type { JobRegistry } from '@deepseek-ai/dsh-jobs'
+import type { JobId, JobRegistry, JobSpec } from '@deepseek-ai/dsh-jobs'
 import { ToolArgsError, ToolContextUnavailableError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { DEFAULT_CONFIG } from '@/config.js'
 import type { ProcessHandle, ProcessResult } from '@/process/launch.js'
 import type { NiuRuntime } from '@/runtime/locate.js'
 import { executeNiu, type ExecuteNiuContext } from '@/tool/execute.js'
+import { FakeJobs } from '../helpers/fake-jobs.js'
 
 const launchState = vi.hoisted(() => ({
   specs: [] as Array<{
@@ -135,21 +136,31 @@ test('run_in_background=true without a job registry fails with ToolContextUnavai
   assert.equal(launchState.specs.length, 0)
 })
 
-test('a short foreground command does not register a background job', async () => {
+test('a foreground command with jobs available is registered as attached and removed when it settles', async () => {
   launchState.specs.length = 0
-  let starts = 0
+  const fake = new FakeJobs()
+  const specs: JobSpec[] = []
   const jobs = {
-    start: () => {
-      starts += 1
-      throw new Error('short foreground calls must not register a job')
+    start: (spec: JobSpec) => {
+      specs.push(spec)
+      return fake.start(spec)
     },
+    wait: (id: JobId, timeoutMs: number, owner?: unknown, signal?: AbortSignal) => fake.wait(id, timeoutMs, owner, signal),
+    kill: (id: JobId, owner?: unknown, reason?: string) => fake.kill(id, owner, reason),
+    detach: (id: JobId) => fake.detach(id),
+    remove: (id: JobId) => fake.remove(id),
+    read: (id: JobId) => fake.read(id),
   } as unknown as JobRegistry
   const result = await executeNiu(
     { ctx: context({ jobs }), config: DEFAULT_CONFIG, runtime, support: undefined },
     { description: 'Quick', command: 'echo quick', timeoutMs: 800 },
     exec()
   )
-  assert.equal(starts, 0)
+  assert.equal(specs.length, 1)
+  assert.equal(specs[0]?.attached, true)
+  assert.equal(specs[0]?.description, 'Quick')
+  assert.equal(specs[0]?.label, 'echo quick')
+  assert.equal(fake.size, 0)
   assert.equal(result.kind, 'foreground')
   if (result.kind === 'foreground') {
     assert.equal(result.timeoutMs, 800)
@@ -157,5 +168,35 @@ test('a short foreground command does not register a background job', async () =
   }
   assert.equal(launchState.specs.length, 1)
   assert.equal(launchState.specs[0]?.timeoutMs, 0)
+  assert.equal(launchState.specs[0]?.signal, undefined)
+})
+
+test('a refused job registration falls back to a foreground process with a timeout kill', async () => {
+  launchState.specs.length = 0
+  const warnings: string[] = []
+  let starts = 0
+  const jobs = {
+    start: () => {
+      starts += 1
+      throw new Error('registry closed')
+    },
+  } as unknown as JobRegistry
+  const result = await executeNiu(
+    { ctx: context({ jobs }, warnings), config: DEFAULT_CONFIG, runtime, support: undefined },
+    { description: 'Fallback', command: 'echo fallback', timeoutMs: 800 },
+    exec()
+  )
+  assert.equal(starts, 1)
+  assert.equal(result.kind, 'foreground')
+  if (result.kind === 'foreground') {
+    assert.equal(result.timeoutMs, 800)
+    assert.equal(result.exitCode, 0)
+  }
+  assert.equal(launchState.specs.length, 1)
+  assert.equal(launchState.specs[0]?.timeoutMs, 800)
   assert.ok(launchState.specs[0]?.signal instanceof AbortSignal)
+  assert.ok(
+    warnings.some((line) => line.includes('job registration refused') && line.includes('registry closed')),
+    warnings.join('\n')
+  )
 })

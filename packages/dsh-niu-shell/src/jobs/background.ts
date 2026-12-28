@@ -1,11 +1,15 @@
-import type { JobId, JobOutcome, JobRegistry } from '@deepseek-ai/dsh-jobs'
+import type { JobId, JobOutcome, JobRegistry, JobView } from '@deepseek-ai/dsh-jobs'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { MAX_TIMER_MS } from '../config-defaults.js'
 import { toolAborted, type ForegroundResult, type NiuArgs, type PromotedResult } from '../contracts.js'
 import { renderJobRead, ringDelta } from './render.js'
 import { foregroundFacts, jobDetailNote, runningSandboxFacts, sandboxStartupFailure, spawnFailureNote } from '../sandbox/outcome.js'
 import type { SandboxContext } from '../sandbox/policy.js'
 import { launchProcess, type LaunchSpec, type ProcessHandle } from '../process/launch.js'
+import { DEFAULT_TERMINATE_GRACE_MS } from '../process/terminate-tree.js'
 import './kind.js'
+
+const STOP_WAIT_HEADROOM_MS = 1000
 
 export interface NiuJobAttachment {
   readonly id: JobId
@@ -17,8 +21,8 @@ export interface NiuJobAttachment {
 export interface NiuJobStartOptions {
   readonly launch?: (spec: LaunchSpec) => ProcessHandle
   readonly warn?: (message: string) => void
-  /** Adopt a process already running outside the registry. */
-  readonly existing?: ProcessHandle
+  /** Register an attached foreground job, hidden from job_list and the session roster until detached. */
+  readonly attached?: boolean
 }
 
 export function startNiuJob(
@@ -51,6 +55,8 @@ export function startNiuJob(
   const id = registry.start({
     kind: 'niu',
     label: args.command,
+    description: args.description,
+    ...(options.attached === true ? { attached: true } : {}),
     toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
     ...(exec.agent === undefined ? {} : { owner: exec.agent.id }),
     output: [
@@ -64,25 +70,19 @@ export function startNiuJob(
       },
     ],
     run: () => {
-      let active: ProcessHandle
-      if (options.existing !== undefined) {
-        active = options.existing
-        proc = active
-      } else {
-        try {
-          active = launch(spec)
-          proc = active
-        } catch (error) {
-          launchError = error
-          return {
-            cancel: () => {},
-            done: Promise.resolve({
-              status: 'failed' as const,
-              detail: error instanceof Error ? error.message : String(error),
-            }),
-          }
+      try {
+        proc = launch(spec)
+      } catch (error) {
+        launchError = error
+        return {
+          cancel: () => {},
+          done: Promise.resolve({
+            status: 'failed' as const,
+            detail: error instanceof Error ? error.message : String(error),
+          }),
         }
       }
+      const active = proc
       return {
         cancel: (reason?: string) => {
           stopped = reason ?? 'killed'
@@ -119,130 +119,93 @@ export function startNiuJob(
   return { id, process: () => proc, startError: () => launchError, stopped: () => stopped }
 }
 
-/**
- * Run a foreground command without registering a job up front. If it reaches
- * the timeout while still running, hand the existing process to the registry
- * so only genuinely long commands appear in the background job roster.
- */
-export async function runForegroundNiuJob(
+export async function waitNiuJob(
   registry: JobRegistry,
-  args: NiuArgs,
+  attached: NiuJobAttachment,
   exec: ToolRunContext,
-  spec: LaunchSpec,
   workdir: string,
   timeoutMs: number,
   sandbox: SandboxContext,
   startupFailure: (error: unknown) => Error,
-  options: NiuJobStartOptions = {}
+  terminateGraceMs: number = DEFAULT_TERMINATE_GRACE_MS,
+  warn?: (message: string) => void
 ): Promise<ForegroundResult | PromotedResult> {
-  const launch = options.launch ?? launchProcess
-  const foregroundAbort = new AbortController()
-  const onAbort = (): void => foregroundAbort.abort(exec.signal.reason)
-  if (exec.signal.aborted) onAbort()
-  else exec.signal.addEventListener('abort', onAbort, { once: true })
-  const releaseAbort = (): void => {
-    exec.signal.removeEventListener('abort', onAbort)
+  const owner = exec.agent?.id
+  const stop = async (reason: string): Promise<JobView> => {
+    registry.kill(attached.id, owner, reason)
+    const settleWaitMs = Math.min(Math.max(0, terminateGraceMs) + STOP_WAIT_HEADROOM_MS, MAX_TIMER_MS)
+    const settled = await registry.wait(attached.id, settleWaitMs, owner)
+    if (settled.status !== 'running' && settled.status !== 'stopping') registry.remove(attached.id, owner)
+    else registry.detach(attached.id, owner)
+    return settled
   }
-  const foregroundFrom = async (result: Awaited<ReturnType<ProcessHandle['result']>>): Promise<ForegroundResult> => {
-    if (exec.signal.aborted || result.aborted) throw toolAborted()
-    const settled = foregroundFacts(result, sandbox.wrap, sandbox.policy, sandbox.support)
-    return {
-      kind: 'foreground',
-      cwd: workdir,
-      timeoutMs,
-      ...settled.result,
-      ...(settled.sandbox === undefined ? {} : { sandbox: settled.sandbox }),
+  const abortAfterWait = async (): Promise<never> => {
+    try {
+      await stop('tool call aborted')
+    } catch (error) {
+      warn?.(`niu: job cleanup after abort failed: ${String(error)}`)
     }
-  }
-
-  let proc: ProcessHandle
-  try {
-    proc = launch({ ...spec, timeoutMs: 0, signal: foregroundAbort.signal })
-  } catch (error) {
-    releaseAbort()
-    throw sandboxStartupFailure(error, sandbox, workdir) ?? startupFailure(error)
-  }
-
-  let timer: NodeJS.Timeout | undefined
-  const timedOut = new Promise<{ readonly kind: 'timeout' }>((resolve) => {
-    timer = setTimeout(() => resolve({ kind: 'timeout' }), timeoutMs)
-    timer.unref?.()
-  })
-  const resultOutcome = proc.result().then(
-    (result) => ({ kind: 'result' as const, result }),
-    (error: unknown) => ({ kind: 'error' as const, error })
-  )
-  let outcome: Awaited<typeof resultOutcome> | { readonly kind: 'timeout' } = await Promise.race([resultOutcome, timedOut])
-  if (timer !== undefined) clearTimeout(timer)
-
-  if (outcome.kind === 'timeout' && !exec.signal.aborted) {
-    // A process that settled in the same tick as the timer still counts as a
-    // foreground completion. Only result() can tell: child.exitCode is set on
-    // `exit`, while result() waits for `close`, which a descendant holding the
-    // inherited stdio pipes open can postpone indefinitely.
-    const late = await Promise.race([resultOutcome, Promise.resolve<undefined>(undefined)])
-    if (late !== undefined) outcome = late
-  }
-
-  if (outcome.kind === 'error') {
-    releaseAbort()
-    throw sandboxStartupFailure(outcome.error, sandbox, workdir) ?? startupFailure(outcome.error)
-  }
-  if (outcome.kind === 'result') {
-    releaseAbort()
-    return await foregroundFrom(outcome.result)
-  }
-  if (exec.signal.aborted) {
-    releaseAbort()
-    await proc.result().catch(() => undefined)
     throw toolAborted()
   }
 
-  let attached: NiuJobAttachment
+  let view: JobView
   try {
-    attached = startNiuJob(registry, args, exec, spec, sandbox, { ...options, existing: proc })
+    view = await registry.wait(attached.id, timeoutMs, owner, exec.signal)
   } catch (error) {
-    options.warn?.(`niu: job registration refused on timeout, running in the foreground with the timeout kill instead: ${String(error)}`)
-    releaseAbort()
-    proc.kill(`timed out after ${timeoutMs}ms`)
-    let result
-    try {
-      result = await proc.result()
-    } catch (waitError) {
-      throw sandboxStartupFailure(waitError, sandbox, workdir) ?? startupFailure(waitError)
-    }
-    if (exec.signal.aborted || result.aborted) throw toolAborted()
-    const settled = foregroundFacts({ ...result, timedOut: true }, sandbox.wrap, sandbox.policy, sandbox.support)
-    return {
-      kind: 'foreground',
-      cwd: workdir,
-      timeoutMs,
-      ...settled.result,
-      ...(settled.sandbox === undefined ? {} : { sandbox: settled.sandbox }),
-    }
+    if (!exec.signal.aborted) throw error
+    return await abortAfterWait()
   }
-  // The process now belongs to the job registry; later tool-call cancellation
-  // must not bypass job ownership and kill a promoted background job.
-  releaseAbort()
+  if (exec.signal.aborted) return await abortAfterWait()
 
-  const owner = exec.agent?.id
-  const read = registry.read(attached.id, owner)
-  const stderr = read.chunks
-    .filter((chunk) => chunk.channel === 'stderr')
-    .map((chunk) => chunk.text)
-    .join('')
-  let note = ''
-  try {
-    const facts = runningSandboxFacts(stderr, sandbox)
-    if (facts !== undefined && sandbox.support !== undefined) note = sandbox.support.notes(facts).join('\n')
-  } catch {
-    // A sandbox note must never hide the promoted job's output.
+  if (view.status === 'running' || view.status === 'stopping') {
+    if (attached.process() === undefined) {
+      const settled = await stop('timed out during preparation')
+      const cause = attached.startError() ?? new Error(settled.detail ?? 'niu job failed before the process started')
+      throw sandboxStartupFailure(cause, sandbox, workdir) ?? startupFailure(cause)
+    }
+    registry.detach(attached.id, owner)
+    const read = registry.read(attached.id, owner)
+    const stderr = read.chunks
+      .filter((chunk) => chunk.channel === 'stderr')
+      .map((chunk) => chunk.text)
+      .join('')
+    let note = ''
+    try {
+      const facts = runningSandboxFacts(stderr, sandbox)
+      if (facts !== undefined && sandbox.support !== undefined) note = sandbox.support.notes(facts).join('\n')
+    } catch {
+      // A sandbox note must never hide the promoted job's output.
+    }
+    return {
+      kind: 'promoted',
+      cwd: workdir,
+      jobId: attached.id,
+      timeoutMs,
+      output: renderJobRead(ringDelta(read.chunks), read.lossy, read.job.output.spillPaths ?? [], note === '' ? [] : [note]),
+    }
   }
+
+  registry.remove(attached.id, owner)
+  const proc = attached.process()
+  if (proc === undefined) {
+    const cause = attached.startError() ?? new Error(view.detail ?? 'niu job failed before the process started')
+    throw sandboxStartupFailure(cause, sandbox, workdir) ?? startupFailure(cause)
+  }
+  let result
+  try {
+    result = await proc.result()
+  } catch (error) {
+    throw sandboxStartupFailure(error, sandbox, workdir) ?? startupFailure(error)
+  }
+  if (exec.signal.aborted || result.aborted) throw toolAborted()
+  const settled = foregroundFacts(result, sandbox.wrap, sandbox.policy, sandbox.support)
+  const stopped = attached.stopped()
   return {
-    kind: 'promoted',
+    kind: 'foreground',
     cwd: workdir,
-    jobId: attached.id,
     timeoutMs,
-    output: renderJobRead(ringDelta(read.chunks), read.lossy, read.job.output.spillPaths ?? [], note === '' ? [] : [note]),
+    ...settled.result,
+    ...(stopped === undefined ? {} : { stopped }),
+    ...(settled.sandbox === undefined ? {} : { sandbox: settled.sandbox }),
   }
 }

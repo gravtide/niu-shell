@@ -105,6 +105,15 @@ function harness(ownerId?: string): Harness {
 
 test('a foreground timeout is promoted to a real registry job and its output is pumped to completion', { skip, timeout: 30000 }, async () => {
   const h = harness()
+  const events: Array<{ type: string; attached?: true; description?: string }> = []
+  const unsubscribe = h.registry.events.subscribe({ owners: 'all' }, (event) => {
+    if (event.type === 'output') return
+    events.push({
+      type: event.type,
+      ...(event.job.attached ? { attached: true as const } : {}),
+      ...(event.job.description ? { description: event.job.description } : {}),
+    })
+  })
   try {
     const result = await h.run(
       {
@@ -120,6 +129,15 @@ test('a foreground timeout is promoted to a real registry job and its output is 
     assert.equal(result.timeoutMs, 150)
     assert.equal(result.cwd, process.cwd())
     const id = result.jobId as JobId
+    assert.equal(h.registry.get(id).attached, undefined)
+    assert.equal(h.registry.get(id).description, 'Promote after timeout')
+    const registered = events.find((event) => event.type === 'registered')
+    assert.equal(registered?.attached, true)
+    assert.equal(registered?.description, 'Promote after timeout')
+    assert.ok(
+      events.some((event) => event.type === 'detached'),
+      events.map((event) => event.type).join(',')
+    )
 
     const settled = await h.registry.wait(id, 8000)
     assert.equal(settled.status, 'completed', settled.detail)
@@ -133,6 +151,7 @@ test('a foreground timeout is promoted to a real registry job and its output is 
     h.registry.remove(id)
     assert.deepEqual(h.registry.list(), [])
   } finally {
+    unsubscribe()
     await h.dispose()
   }
 })
@@ -148,11 +167,14 @@ test('a background job pumps output through the real registry and exposes its sp
     if (result.kind !== 'background') throw new Error('expected a background result')
     assert.match(result.jobId, /^niu-/)
     const id = result.jobId as JobId
+    assert.equal(h.registry.get(id).attached, undefined)
+    assert.equal(h.registry.get(id).description, 'Spill through pump')
 
     const settled = await h.registry.wait(id, 8000)
     assert.equal(settled.status, 'completed', settled.detail)
     assert.equal(settled.exitCode, 0)
     assert.equal(settled.detail, 'exit code: 0')
+    assert.equal(settled.description, 'Spill through pump')
     const spillPaths = settled.output.spillPaths ?? []
     assert.equal(spillPaths.length, 1)
     const spillPath = spillPaths[0]
@@ -207,20 +229,41 @@ test('a background job that already finished keeps its result when a late kill i
   }
 })
 
-test('a short foreground call does not appear in the job registry or emit job events', { skip, timeout: 30000 }, async () => {
+test('a short foreground call stays attached and hidden until it is removed on settlement', { skip, timeout: 30000 }, async () => {
   const h = harness()
+  const events: Array<{ type: string; attached?: true; description?: string }> = []
+  const unsubscribe = h.registry.events.subscribe({ owners: 'all' }, (event) => {
+    if (event.type === 'output') return
+    events.push({
+      type: event.type,
+      ...(event.job.attached ? { attached: true as const } : {}),
+      ...(event.job.description ? { description: event.job.description } : {}),
+    })
+  })
   try {
-    const events: string[] = []
-    const unsubscribe = h.registry.events.subscribe({ owners: 'all' }, (event) => events.push(event.type))
     const result = await h.run({ description: 'Quick foreground', command: 'echo quick', timeoutMs: 5000 })
-    unsubscribe()
     assert.equal(result.kind, 'foreground')
     if (result.kind !== 'foreground') throw new Error('expected a foreground result')
     assert.equal(result.exitCode, 0)
     assert.equal(result.stdout.text, 'quick\n')
     assert.deepEqual(h.registry.list(), [])
-    assert.deepEqual(events, [])
+    assert.ok(events.length > 0)
+    assert.ok(
+      events.every((event) => event.type !== 'detached'),
+      events.map((event) => event.type).join(',')
+    )
+    assert.ok(
+      events.every((event) => event.attached === true),
+      JSON.stringify(events)
+    )
+    const registered = events.find((event) => event.type === 'registered')
+    assert.equal(registered?.description, 'Quick foreground')
+    assert.ok(
+      events.some((event) => event.type === 'removed'),
+      events.map((event) => event.type).join(',')
+    )
   } finally {
+    unsubscribe()
     await h.dispose()
   }
 })
@@ -250,7 +293,7 @@ test('an owned background job is visible and controllable only through its own s
   }
 })
 
-test('aborting a foreground call does not leave a registry job at default or maximum termination grace', { skip, timeout: 60000 }, async () => {
+test('aborting a foreground call removes its attached job at default or maximum termination grace', { skip, timeout: 60000 }, async () => {
   for (const terminateGraceMs of [DEFAULT_CONFIG.terminateGraceMs, MAX_TIMER_MS]) {
     const h = harness()
     try {

@@ -184,6 +184,8 @@ test('background jobs and timeout promotion work through the real niu process', 
   assert.equal(background.kind, 'background')
   if (background.kind === 'background') {
     const jobId = background.jobId as JobId
+    assert.equal(jobs.get(jobId).attached, undefined)
+    assert.equal(jobs.get(jobId).description, 'Background')
     const view = await jobs.wait(jobId, 5000)
     assert.equal(view.status, 'completed')
     assert.equal(view.detail, 'exit code: 0')
@@ -195,6 +197,8 @@ test('background jobs and timeout promotion work through the real niu process', 
   assert.equal(promoted.kind, 'promoted')
   if (promoted.kind === 'promoted') {
     const jobId = promoted.jobId as JobId
+    assert.equal(jobs.get(jobId).attached, undefined)
+    assert.equal(jobs.get(jobId).description, 'Promote')
     const after = foregroundOf(await h.run({ description: 'Still works', command: 'echo after-promote' }))
     assert.equal(after.exitCode, 0)
     assert.equal(after.stdout.text, 'after-promote\n')
@@ -230,7 +234,7 @@ test('enableRunInBackground=false kills on timeout instead of promoting', { skip
   assert.match(renderForegroundResult(result), /\[timed out after 100ms\]/)
 })
 
-test('aborting a foreground command with jobs available cleans up without registering a job', { skip, timeout: 30000 }, async () => {
+test('aborting a foreground command with jobs available removes its attached job', { skip, timeout: 30000 }, async () => {
   const jobs = new FakeJobs()
   const h = harness(jobs)
   const controller = new AbortController()
