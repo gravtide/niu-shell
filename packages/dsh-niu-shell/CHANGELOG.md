@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.4.0-rc.1](https://github.com/gravtide/niu-shell/compare/dsh-niu-shell@0.3.2...dsh-niu-shell@0.4.0-rc.1) (2026-12-28)
+
+**更新重点 Highlight**
+
+本预发布版适配 DSH 0.4 的 `attached` 前台任务生命周期：前台调用启动时注册并在超时 `detach` 前保持隐藏，超时前结算则移除记录；任务携带 `description`，会话面板优先显示描述。DSH 兼容范围收紧为 `~0.4.0-0`，依赖升级到 `0.4.0-rc.1`；0.3.x 用户请升级到 DSH 0.4.x。
+
+This pre-release adopts the DSH 0.4 `attached` foreground job lifecycle: foreground calls register at start and stay hidden until a timeout `detach` promotes them, removing the record if they settle earlier; jobs carry a `description`, which the Session panel shows first. DSH compatibility is narrowed to `~0.4.0-0` with dependencies upgraded to `0.4.0-rc.1`; users on DSH 0.3.x should upgrade DSH to 0.4.x.
+
+- **前台任务 / Foreground jobs**: 启动即注册为 attached job，超时仍在运行则 `detach` 转为后台任务，结算后移除记录。
+- **Foreground jobs**: Registered as attached jobs at start, detached into background jobs on timeout, and removed once settled.
+- **任务描述 / Task descriptions**: 前台与后台任务均携带 `description`，会话面板优先显示。
+- **Task descriptions**: Foreground and background jobs carry `description`, shown first in the Session panel.
+- **兼容性 / Compatibility**: 仅支持 DSH `~0.4.0-0`，依赖升至 `0.4.0-rc.1`；DSH 0.3.x 用户请升级到 0.4.x。
+- **Compatibility**: Supports DSH `~0.4.0-0` only, with dependencies upgraded to `0.4.0-rc.1`; users on DSH 0.3.x should upgrade to 0.4.x.
+
+---
+
+### Miscellaneous Chores
+
+- upgrade DSH dependencies to 0.4.0-rc.1 ([027763b](https://github.com/gravtide/niu-shell/commit/027763bf5d8f274b6815cc2d5e9a2d5dba22e015))
+- migrate repository metadata and release workflow to gravtide/niu-shell ([9ad4045](https://github.com/gravtide/niu-shell/commit/9ad40453bc8599c732a4a48afeaadcd199ba6da4))
+
+### Code Refactoring
+
+- adopt attached/detach foreground lifecycle ([5bda544](https://github.com/gravtide/niu-shell/commit/5bda5449c396e5386e8b72e18428ceb197c5c079))
+
 ## [0.3.2](https://github.com/gravtide/niu-shell/compare/dsh-niu-shell@0.3.1...dsh-niu-shell@0.3.2) (2026-12-26)
 
 **更新重点 Highlight**
