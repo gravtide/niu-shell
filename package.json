@@ -2,7 +2,7 @@
   "name": "niu-shell-workspace",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.29.0+sha512.deae9ae2928a517c74b622f46829a861265c024d8a26f0900d551a894f026951b8c3a8bfa09cccda152d354adae29fdea33667f67ad6b19c079450a5239a2871",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": "^24.22.3 || >=26.13.1"
   },
@@ -21,7 +21,7 @@
     "@commitlint/config-conventional": "^21.3.0",
     "@eslint/js": "^10.0.1",
     "@types/node": "catalog:",
-    "commit-and-tag-version": "^13.6.2",
+    "commit-and-tag-version": "^13.6.3",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-prettier": "^5.5.7",
@@ -29,9 +29,9 @@
     "husky": "^9.1.7",
     "lint-staged": "^17.7.1",
     "prettier": "^3.10.3",
-    "rimraf": "^6.1.6",
+    "rimraf": "^6.1.7",
     "typescript": "catalog:",
-    "typescript-eslint": "^8.77.0"
+    "typescript-eslint": "^8.79.0"
   },
   "lint-staged": {
     "*.{js,mjs,cjs,ts,mts,cts,tsx}": [
