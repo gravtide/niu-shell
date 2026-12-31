@@ -20,7 +20,7 @@
 ## 兼容性
 
 - 系统：仅支持 `Windows x64`
-- DSH：`>=0.3.0-rc.1` 且 `<0.4.0`
+- DSH：`~0.4.0-0`
 
 ## 🚀 安装与首次使用
 
@@ -130,7 +130,7 @@ niu:
 
 ## 👨‍💻 开发
 
-环境要求：Node.js `^24.22.3 || >=26.13.1`，pnpm `12.26.0`。
+环境要求：Node.js `^24.22.3 || >=26.13.1`，pnpm `12.31.0`。
 
 ```sh
 pnpm install
@@ -157,7 +157,7 @@ pnpm pack
 
 [windows-badge]: https://img.shields.io/badge/platform-Windows%20x64-0078D4?logo=windows&logoColor=white
 [windows-link]: #兼容性
-[dsh-badge]: https://img.shields.io/badge/DSH-0.3.x-4B8BBE
+[dsh-badge]: https://img.shields.io/badge/DSH-~0.4.0-4B8BBE
 [dsh-link]: #兼容性
 [license-badge]: https://img.shields.io/badge/license-Apache--2.0-blue
 [license-link]: ./LICENSE
