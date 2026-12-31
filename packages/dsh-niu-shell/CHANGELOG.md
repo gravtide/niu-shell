@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/gravtide/niu-shell/compare/dsh-niu-shell@0.3.2...dsh-niu-shell@0.4.0) (2026-12-31)
+
+**更新重点 Highlight**
+
+本版同步 DSH 0.4.0 的最新依赖，依赖升级到 `0.4.0-rc.2`；0.3.x 用户请升级到 DSH 0.4.x。
+
+- **兼容性 / Compatibility**: 仅支持 DSH `~0.4.0-0`，依赖升至 `0.4.0-rc.1`；DSH 0.3.x 用户请升级到 0.4.x。
+- **Compatibility**: Supports DSH `~0.4.0-0` only, with dependencies upgraded to `0.4.0-rc.1`; users on DSH 0.3.x should upgrade to 0.4.x.
+
+---
+
+### Miscellaneous Chores
+
+- update non-major dependencies ([a006732](https://github.com/gravtide/niu-shell/commit/a0067323f5f806d1d5951fcab80f7ded40d30ee2))
+- upgrade DSH dependencies to 0.4.0-rc.2 ([2487ee0](https://github.com/gravtide/niu-shell/commit/2487ee01ce4604ec6bc0a20babdf8bac9ce17edb))
+
 ## [0.4.0-rc.1](https://github.com/gravtide/niu-shell/compare/dsh-niu-shell@0.3.2...dsh-niu-shell@0.4.0-rc.1) (2026-12-28)
 
 **更新重点 Highlight**
